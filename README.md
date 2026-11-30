@@ -4,12 +4,6 @@ The last live score for this folder was **0.7474 RMSLE** (lower is better),
 before the tail change described below. It predicts `hours_spent` for Hack Club
 projects from the repository and project clues in the CSV.
 
-This README explains what the model does, what I changed, and how to test or
-undo the change. It is written in plain language; the code is the source of
-truth.
-
-## The model in one paragraph
-
 Four different models each make a guess, and the four guesses are averaged with
 equal weight:
 
