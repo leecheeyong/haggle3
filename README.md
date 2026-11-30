@@ -1,8 +1,13 @@
 # Predicting project hours — the `compare` model
 
-The last live score for this folder was **0.7474 RMSLE** (lower is better),
-before the tail change described below. It predicts `hours_spent` for Hack Club
-projects from the repository and project clues in the CSV.
+This folder predicts `hours_spent` for Hack Club projects. The last live score
+for the previous version was **0.7474 RMSLE** (lower is better). A tail-expansion
+experiment scored **0.7537** and has been reverted.
+
+The current version keeps the bagged ensemble and adds two data-handling fixes.
+It has **not been scored live yet**.
+
+## The model in one paragraph
 
 Four different models each make a guess, and the four guesses are averaged with
 equal weight:
@@ -21,86 +26,97 @@ view, one view with native category columns, and one view with target-encoded
 categories. Anything that uses `hours_spent` is fitted inside the training fold,
 never on the rows being scored.
 
-The bagging matters: it was worth more than any tuning. The two HistGB models
-early-stop on a random slice of their training data, so a single run can wobble.
-Averaging five copies with different seeds removes most of that wobble.
+Bagging is the part that mattered most. The two HistGB models early-stop on a
+random slice of their training data, so a single run can wobble. Averaging five
+copies with different seeds removes most of that wobble.
 
-## What I changed
+## What I changed in this version
 
-I changed **one thing**: the final prediction step now expands the tail.
+Two fixes, both about missing or unseen values:
 
-The model is trained to minimise squared error in log space, so it naturally
-shrinks unusual projects toward the middle. On held-out rows it over-predicts
-small projects and badly under-predicts big ones:
+### 1. Blank first-commit share
 
-| true hours | share of rows | RMSLE | mean prediction / actual |
-|---|---:|---:|---:|
-| under 10h | 66% | 0.58 | 1.36 |
-| 10–30h | 25% | 0.57 | 0.77 |
-| 30–100h | 7.2% | 1.07 | 0.42 |
-| 100h+ | 1.3% | 1.73 | 0.22 |
+`pct_code_in_first_commit` is blank for **186 of 4,500 rows (4.1%)**. The old
+code multiplied by that column directly, so `real_lines_added` and `real_loc`
+became blank for those rows even though `lines_added_total` and `lines_of_code`
+were known.
 
-The live score is about 0.75 while local cross-validation is about 0.65. The
-most likely explanation is that the hidden 500 contain many more large projects
-than the training mix. If so, the under-prediction of large projects is exactly
-the thing to fix.
+A blank now counts as `0`, so the derived line counts survive:
 
-So `predict.py` now applies a mild, monotone expansion above about 10 hours:
+```python
+first_share = X["pct_code_in_first_commit"].fillna(0)
+X["real_lines_added"] = X["lines_added_total"] * (1 - first_share)
+X["real_loc"] = X["lines_of_code"] * (1 - first_share)
+```
+
+### 2. Unseen categories
+
+`project_category` already contains a `missing` value, but `primary_language`,
+`framework` and `hosting_type` do not. An unseen value in those columns used to
+fall back to the alphabetically first category — `Astro`, for example — which is
+arbitrary.
+
+Every category dtype now includes a fitted `missing` value, so an unseen hidden
+category maps to `missing` instead of a random real category.
+
+### The bundle was retrained
+
+`model_bundle.joblib` was rebuilt from `train.csv` with both fixes. The bagging
+scheme is unchanged: 2 ExtraTrees, 5 + 5 HistGB, 1 KernelRidge.
+
+## What I tried and rejected
+
+### Tail expansion
+
+The model under-predicts large projects locally, and the live gap suggested the
+hidden set might be tail-heavy. I added a mild expansion above about 10 hours:
 
 ```text
 log1p(prediction) += 0.10 * max(0, log1p(prediction) - log(10))
 ```
 
-In hours, that means a 30h guess becomes about 34h, a 60h guess becomes about
-72h, and a 100h guess becomes about 126h. Predictions are still clipped to the
-training range, so nothing goes above 140.7h. Small projects are unchanged, and
-the adjustment is continuous at the threshold.
+It improved the fixed-split CV slightly and helped a reweighted validation a lot,
+but the live score moved the wrong way: **0.7537 vs 0.7474**. It has been
+removed.
 
-The two constants are at the top of `predict.py`:
+This is a useful reminder that the live set does not behave like the reweighted
+local validation, and that a 0.006 live difference is still within the noise of
+500 rows.
 
-```python
-TAIL_THRESHOLD = 10.0
-TAIL_EXPONENT = 0.10
-```
+### Averaging two full fits
 
-Use `0.05` for a gentler push, or `0.15` for a stronger one.
+I also tried averaging two independent full fits with different pipeline and
+model seeds. It improved the fixed-split mean by about **0.00065**, which is
+below the 0.001 decision bar, so it was not shipped.
 
-## What I measured
+## What the numbers look like
 
-The comparison uses the fixed evaluation splits: a 15% holdout that is never
-used for decisions, and 10-fold cross-validation on the other 85%, repeated with
-fold seeds 11, 22 and 33.
+| check | score |
+|---|---:|
+| previous version, live | 0.7474 |
+| tail-expanded version, live | 0.7537 |
+| earlier compare2 variant (first-share fix), live | 0.7463 |
+| fixed-split CV, one copy, before fixes | 0.65198 |
+| fixed-split CV, one copy, with fixes | 0.65269 |
+| fixed-split CV, bagged candidate, seed 11 | 0.65308 |
 
-The fixed-split harness evaluates one copy of each model. The saved live bundle
-uses bagging, so the absolute numbers here are not the live score — they are
-only comparable to each other.
+The local CV says the fixes are about **0.0007 worse**. The live evidence from
+the earlier compare2 run says they were about **0.0011 better**. Both differences
+are small compared with the ~0.02 noise of a 500-row live score.
 
-| check | before | after |
-|---|---:|---:|
-| fixed-split CV mean (seeds 11/22/33) | 0.65198 | **0.65168** |
-| validation reweighted to 2.5× the 30h+ share | 0.75167 | **0.74161** |
-| 100-row local sample (seen rows, optimistic) | 0.3661 | **0.3565** |
+The reason for shipping them is that they fix real data-handling problems rather
+than betting on a distribution shape. If the hidden set contains blank
+first-commit shares or unseen categories, the old code was throwing information
+away or choosing an arbitrary category.
 
-The random CV improves on all three seeds:
-
-| fold seed | before | after |
-|---|---:|---:|
-| 11 | 0.65350 | 0.65328 |
-| 22 | 0.65056 | 0.65014 |
-| 33 | 0.65187 | 0.65161 |
-
-The random gain is small (about 0.0003). The larger gain is on the shifted
-validation, where the 30h+ share is artificially increased to mimic the hidden
-set. That is the reason for the change, not the random CV number.
-
-I also checked the bagged bundle on the 100-row local `test.csv`. Those rows are
-in `train.csv`, so the score is optimistic, but the same tail bias appears and
-the expansion lowers it from 0.3661 to 0.3565.
+`train.py`'s own 10-fold CV on this version printed 0.65349, and its 20% holdout
+printed 0.64029. Those use a different split from the fixed-split table above, so
+do not compare them directly.
 
 ## How to run
 
 The folder expects `train.csv` and `test.csv` in the working directory; the
-grader supplies them. The dependencies are:
+grader supplies them. Dependencies:
 
 ```bash
 pip install numpy pandas scipy scikit-learn joblib matplotlib
@@ -116,40 +132,34 @@ python predict.py   # reads test.csv, writes predictions.csv
 `predict.py` loads the saved bundle and falls back to retraining if the bundle
 is missing or incompatible.
 
-## The bundle was not retrained
+## How to revert
 
-`model_bundle.joblib` is unchanged. The tail expansion happens after the model
-predicts, so the saved model and the training code are untouched. Only
-`predict.py` differs from the version that scored 0.7474.
-
-That makes the change easy to test and easy to undo. The change is in commit
-`4bdfd8e`. To restore the previous prediction step, either set
-`TAIL_EXPONENT = 0.0` in `predict.py`, or check out the previous version:
+The previous `0.7474` version is commit `8fb00ec`. To restore its code and
+bundle:
 
 ```bash
-git checkout 8fb00ec -- predict.py
+git checkout 8fb00ec -- predict.py pipeline_utils.py model_bundle.joblib
 ```
 
-After that, the folder behaves exactly as it did for the 0.7474 run. Plain
-`git checkout -- predict.py` will not undo it, because the expansion is now part
-of HEAD.
+The old bundle is also backed up outside the repository at
+`/tmp/opencode/compare_7474_bundle.joblib`.
+
+If you only want to disable the new fixes without changing the bundle, restore
+`pipeline_utils.py` and the old bundle together — a bundle must be used with the
+feature code that trained it.
 
 ## Caveat
 
-This is a deliberate bet that the hidden set is tail-heavy. If it is, the change
-should help. If the hidden set is not tail-heavy, the random CV result says the
-change is roughly neutral, but a very different distribution could make it
-slightly worse.
-
-The honest next step is a live run. If it improves, keep it and consider a
-dedicated large-project model. If it regresses, revert `predict.py` and the
-0.7474 behaviour is restored.
+The current version is a small, evidence-based improvement attempt, not a large
+one. Submit it and compare the live score with 0.7474. If it is not better,
+revert with the command above. Do not read too much into a difference smaller
+than about 0.02, which is the rough noise level of the live 500-row score.
 
 ## Files
 
 - `train.py` — 10-fold CV, a random holdout check, bagged retrain, and `results_graph.png`.
-- `predict.py` — loads the bundle, applies the tail expansion, writes predictions.
+- `predict.py` — loads the bundle and writes predictions.
 - `pipeline_utils.py` — feature engineering, the three views, and the four model definitions.
-- `model_bundle.joblib` — the fitted bagged ensemble (unchanged by this change).
+- `model_bundle.joblib` — the fitted bagged ensemble, retrained with the two fixes.
 - `results_graph.png` — training diagnostics.
 - `README.md` — this file.

@@ -101,13 +101,16 @@ def add_domain_features(X):
     X["idle_days"] = (X["project_span_days"] - X["active_commit_days"]).clip(lower=0)
     X["commits_per_active_day"] = X["num_commits"] / (X["active_commit_days"] + 1)
     X["active_span_ratio"] = X["active_commit_days"] / (X["project_span_days"] + 1)
-    X["real_lines_added"] = X["lines_added_total"] * (1 - X["pct_code_in_first_commit"])
+    # A blank first-commit share means "unknown"; treating it as 0 keeps the
+    # derived line counts instead of blanking them for ~4% of the rows.
+    first_share = X["pct_code_in_first_commit"].fillna(0)
+    X["real_lines_added"] = X["lines_added_total"] * (1 - first_share)
     X["non_spike_lines"] = (X["lines_added_total"] - X["max_lines_in_one_commit"]).clip(
         lower=0
     )
     X["max_commit_share"] = X["max_lines_in_one_commit"] / (X["lines_added_total"] + 1)
     X["meaningful_commits"] = X["num_commits"] * (1 - X["pct_generic_commit_msgs"])
-    X["real_loc"] = X["lines_of_code"] * (1 - X["pct_code_in_first_commit"])
+    X["real_loc"] = X["lines_of_code"] * (1 - first_share)
     X["exec_loc"] = X["lines_of_code"] * (
         1 - X["comment_line_ratio"].fillna(0).clip(0, 1)
     )
@@ -234,9 +237,10 @@ class DualViewPipeline:
         self.te_ = te
 
         for c in CAT_COLS:
-            self.cat_dtypes_[c] = pd.CategoricalDtype(
-                categories=sorted(cats[c].unique())
-            )
+            # Always include "missing" so an unseen hidden-test category maps
+            # to a fitted fallback instead of the alphabetically first value.
+            cats_seen = set(cats[c].unique()) | {"missing"}
+            self.cat_dtypes_[c] = pd.CategoricalDtype(categories=sorted(cats_seen))
 
         num_base = (
             X.drop(columns=CAT_COLS)
