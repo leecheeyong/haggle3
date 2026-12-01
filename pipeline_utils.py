@@ -16,6 +16,14 @@ from sklearn.preprocessing import QuantileTransformer, TargetEncoder
 warnings.filterwarnings("ignore", category=ConvergenceWarning)
 
 HOURS_CAP = 140.7
+
+
+class MedianExtraTrees(ExtraTreesRegressor):
+    def predict(self, X):
+        preds = np.array([t.predict(X) for t in self.estimators_])
+        return np.median(preds, axis=0)
+
+
 EXCLUDED_COLS = ("project_id", "hours_spent", "load_time_ms")
 CAT_COLS = [
     "primary_language",
@@ -312,7 +320,7 @@ def get_fold_models(seed):
         (
             "ExtraTrees",
             "tree",
-            ExtraTreesRegressor(
+            MedianExtraTrees(
                 n_estimators=250,
                 min_samples_leaf=2,
                 max_features=0.65,

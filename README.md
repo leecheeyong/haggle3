@@ -24,7 +24,8 @@ proven harmful.
 Four different models each make a guess, and the four guesses are averaged with
 equal weight:
 
-- **ExtraTrees** — two copies of a 160-tree randomised forest.
+- **ExtraTrees** — two copies of a 160-tree randomised forest, each predicting the
+  median of its trees rather than their mean.
 - **HistGradientBoosting with native categories** — five copies.
 - **A deeper HistGradientBoosting** — five copies.
 - **KernelRidge** with a Laplacian kernel — one copy, since it is deterministic.
@@ -127,6 +128,16 @@ the two best were re-scored on all three seeds.
 | RandomForest on the dummy view | +0.00082 | — | — | — |
 | LightGBM as a fifth model | −0.00048 | — | — | — |
 | KNN as a fifth model | +0.00512 | — | — | — |
+| blank-share fill (0 instead of NaN) | +0.00101 | +0.00060 | +0.00052 | +0.00071 |
+| feature pruning to the top 50 | +0.00517 | — | — | — |
+| target encoding, 10-fold | +0.00029 | — | — | — |
+| target encoding, 5-fold, smooth 20 | +0.00059 | — | — | — |
+| bin-expectation model as a fifth | +0.00105 | — | — | — |
+| monotonic activity constraints | +0.00041 | — | — | — |
+| page load time (`load_time_ms`) as a feature | +0.00201 | — | — | — |
+| low-hours reweighting, all models | +0.00034 | +0.00140 | −0.00011 | +0.00054 |
+| low-hours reweighting, HistGB only | −0.00026 | +0.00058 | −0.00015 | +0.00005 |
+| robust blend across models (median/trim) | +0.00117 | +0.00092 | +0.00197 | +0.00135 |
 
 Also rejected: cross-fitted isotonic and per-category recalibration (+0.003 to
 +0.004), learned or shrunk blend weights (+0.0002 to +0.0006), and a HistGB
@@ -139,6 +150,42 @@ conclusion is that the current ensemble is at its ceiling for these 73 columns;
 further gains would need new information, not another transformation of the same
 data.
 
+### Low-hours reweighting
+
+The parent working directory's live `0.7434` run upweights rows in the bottom
+30% of hours: a 5-fold random forest predicts "low-hours-like" from the
+features, and each row gets `0.3 + 0.7 * p`. I ported that to the `compare`
+pipeline, fitting the weights inside each training fold only.
+
+It is OOF-neutral at best (see the table above: +0.00005 for HistGB only,
++0.00054 for every model), and on `test.csv` the reweighted bundle's
+predictions are almost identical to the baseline: log-space correlation
+0.9995, median ratio 1.002, net log-mean +0.0008 to +0.0012. Reweighting alone
+therefore cannot explain the parent's `0.7434`; that difference is more likely
+its different HistGB parameters or learned blend weights, or live noise. It was
+not shipped.
+
+### ExtraTrees tree-median (accepted)
+
+An ExtraTrees model averages its trees, so a few trees that extrapolate on
+unusual rows can pull a prediction around. Replacing the average with the
+median of the trees makes ExtraTrees worse on its own (0.66386 vs 0.66233 on
+seed 11) but decorrelates its errors from the other three models and improves
+the equal-weight blend on every seed:
+
+| seed | baseline | ET tree-median | Δ |
+|---|---:|---:|---:|
+| 11 | 0.65350 | 0.65241 | −0.00109 |
+| 22 | 0.65056 | 0.64940 | −0.00116 |
+| 33 | 0.65187 | 0.65082 | −0.00105 |
+| mean | 0.65198 | 0.65088 | −0.00110 |
+
+This is the first change in this search to clear both bars (wins all three
+seeds and improves the mean by at least 0.001), so it is in the shipped model.
+The median is computed inside each training fold. On `test.csv` it lowers the
+blend log-mean by 0.0011 (52 of 100 rows), a small shift rather than a
+distribution change.
+
 ## What the numbers look like
 
 | check | score |
@@ -147,6 +194,7 @@ data.
 | tail-expanded version, live | 0.7537 |
 | missing/unseen-fix version, live | 0.7481 |
 | fixed-split CV, current code, one copy, 3 seeds | 0.65198 |
+| fixed-split CV, ET tree-median, one copy, 3 seeds | 0.65088 |
 | fixed-split CV, with the two fixes, one copy, 3 seeds | 0.65269 |
 | fixed-split CV, bagged candidate with fixes, seed 11 | 0.65308 |
 
@@ -176,22 +224,14 @@ is missing or incompatible.
 
 ## Version control state
 
-- The model code and bundle are commit `8fb00ec` (the live `0.7474` version),
-  with the `#` comments stripped from `predict.py`, `pipeline_utils.py` and
-  `train.py`. Stripping comments does not change behaviour: `predict.py`
-  produces byte-identical predictions before and after.
-- `HEAD` is `0a392a2`, the missing/unseen-fix version (live `0.7481`). The
-  working-tree changes are therefore a revert of that commit plus the comment
-  removal.
-
-To restore the untouched `0.7474` files:
-
-```bash
-git checkout 8fb00ec -- predict.py pipeline_utils.py model_bundle.joblib results_graph.png
-```
-
-A copy of the `0.7474` bundle is also outside the repository at
-`/tmp/opencode/compare_7474_bundle.joblib`.
+- `HEAD` is `036f66d`, the live `0.7474` version with the `#` comments stripped.
+- The working tree adds the ExtraTrees tree-median aggregation (`MedianExtraTrees`
+  in `pipeline_utils.py`, used by both `get_fold_models` and the bagged retrain)
+  and a rebuilt `model_bundle.joblib`. These changes are uncommitted and have not
+  been submitted.
+- The `0.7474` bundle is preserved at `/tmp/opencode/compare_7474_bundle.joblib`;
+  its SHA-256 is
+  `05f82d48a4fb8caf720f670220a7e67093d96481e3c2e55d9d72c2fede327383`.
 
 ## Files
 
