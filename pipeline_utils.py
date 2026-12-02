@@ -401,3 +401,5 @@ def learn_blend_weights(oof_log, y_log):
     n_models = oof_log.shape[1]
     w = np.full(n_models, 1.0 / n_models)
     return w, rmsle_log(oof_log @ w, y_log)
+
+
