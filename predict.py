@@ -5,7 +5,6 @@ import os
 
 from pipeline_utils import (
     DualViewPipeline,
-    MedianExtraTrees,
     get_fold_models,
     EXCLUDED_COLS,
     HOURS_CAP,

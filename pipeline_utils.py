@@ -13,17 +13,16 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import QuantileTransformer, TargetEncoder
 
+try:
+    from xgboost import XGBRegressor
+
+    HAS_XGBOOST = True
+except Exception:
+    HAS_XGBOOST = False
+
 warnings.filterwarnings("ignore", category=ConvergenceWarning)
 
 HOURS_CAP = 140.7
-
-
-class MedianExtraTrees(ExtraTreesRegressor):
-    def predict(self, X):
-        preds = np.array([t.predict(X) for t in self.estimators_])
-        return np.median(preds, axis=0)
-
-
 EXCLUDED_COLS = ("project_id", "hours_spent", "load_time_ms")
 CAT_COLS = [
     "primary_language",
@@ -320,7 +319,7 @@ def get_fold_models(seed):
         (
             "ExtraTrees",
             "tree",
-            MedianExtraTrees(
+            ExtraTreesRegressor(
                 n_estimators=250,
                 min_samples_leaf=2,
                 max_features=0.65,
@@ -374,6 +373,26 @@ def get_fold_models(seed):
             ),
         ),
     ]
+    if HAS_XGBOOST:
+        models.append(
+            (
+                "XGB",
+                "hgb",
+                XGBRegressor(
+                    n_estimators=700,
+                    learning_rate=0.03,
+                    max_depth=6,
+                    min_child_weight=5,
+                    subsample=0.8,
+                    colsample_bytree=0.7,
+                    reg_lambda=2.0,
+                    tree_method="hist",
+                    enable_categorical=True,
+                    n_jobs=2,
+                    random_state=seed,
+                ),
+            )
+        )
     return models
 
 

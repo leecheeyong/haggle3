@@ -9,7 +9,6 @@ from sklearn.preprocessing import QuantileTransformer
 
 from pipeline_utils import (
     DualViewPipeline,
-    MedianExtraTrees,
     get_fold_models,
     learn_blend_weights,
     rmsle_log,
@@ -138,7 +137,9 @@ for m_idx, (name, view_type, base_model) in enumerate(get_fold_models(SEED)):
 
     if name == "ExtraTrees":
         for s in ET_SEEDS:
-            m = MedianExtraTrees(
+            m = __import__(
+                "sklearn.ensemble", fromlist=["ExtraTreesRegressor"]
+            ).ExtraTreesRegressor(
                 n_estimators=160,
                 min_samples_leaf=2,
                 max_features=0.65,
@@ -148,7 +149,10 @@ for m_idx, (name, view_type, base_model) in enumerate(get_fold_models(SEED)):
             m.fit(Xtr_tree.to_numpy(), log_y)
             model_list.append(("tree", m))
     else:
-        for b_seed in BAG_SEEDS[:1] if name == "KernelRidge" else BAG_SEEDS:
+        bag_seeds = BAG_SEEDS[:1] if name == "KernelRidge" else BAG_SEEDS
+        if name == "XGB":
+            bag_seeds = BAG_SEEDS[:3]
+        for b_seed in bag_seeds:
             m = get_fold_models(b_seed)[m_idx][2]
             if view_type == "tree":
                 m.fit(Xtr_tree.to_numpy(), log_y)
