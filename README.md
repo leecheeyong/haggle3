@@ -263,10 +263,10 @@ is missing or incompatible.
 
 ## Version control state
 
-- `HEAD` is `a980985`, the ET tree-median version that scored `0.7494` live.
-- The working tree reverts that aggregation to the `0.7474` ExtraTrees and adds
-  XGBoost as a fifth model, with a rebuilt `model_bundle.joblib`. These changes
-  are uncommitted and have not been submitted.
+- `HEAD` is `c0e6715`, which adds XGBoost as a fifth model on the `0.7474`
+  baseline. It is committed and pushed to `origin/main`.
+- The previous `a980985` ET tree-median version scored `0.7494` live and was
+  reverted because that aggregation did not transfer.
 - The `0.7474` bundle is preserved at `/tmp/opencode/compare_7474_bundle.joblib`;
   its SHA-256 is
   `05f82d48a4fb8caf720f670220a7e67093d96481e3c2e55d9d72c2fede327383`.
